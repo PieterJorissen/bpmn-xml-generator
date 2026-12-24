@@ -127,7 +127,9 @@ userTask with potentialOwner / humanPerformer, exclusiveGateway with a default f
 
 ## Example 2 — Customer Onboarding
 
-parallelGateway split and join, with an interrupting timer boundary event.
+parallelGateway split and join, with an interrupting timer boundary event. The escalation path ends
+in a terminate end event: by then the welcome branch's token is waiting at the join, and a plain end
+event would leave it there, so the instance would never finish.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -187,6 +189,7 @@ parallelGateway split and join, with an interrupting timer boundary event.
     </endEvent>
     <endEvent id="end_escalated" name="KYC Escalated">
       <incoming>flow_escalate_to_end</incoming>
+      <terminateEventDefinition />
     </endEvent>
     <sequenceFlow id="flow_start_to_split" sourceRef="start" targetRef="gw_split" />
     <sequenceFlow id="flow_to_welcome" sourceRef="gw_split" targetRef="send_welcome" />
@@ -412,7 +415,8 @@ eventBasedGateway racing a message catch against a timer catch.
 
 ## Example 4 — Loan Application
 
-businessRuleTask and an embedded subProcess.
+businessRuleTask and an embedded subProcess, with a gateway on the review's outcome so a reviewer
+can reject.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -460,7 +464,7 @@ businessRuleTask and an embedded subProcess.
     </serviceTask>
     <subProcess id="sub_manual_review" name="Manual Review">
       <incoming>flow_manual</incoming>
-      <outgoing>flow_sub_to_end</outgoing>
+      <outgoing>flow_sub_to_gw_review</outgoing>
       <startEvent id="sub_start">
         <outgoing>sub_flow_1</outgoing>
       </startEvent>
@@ -479,12 +483,18 @@ businessRuleTask and an embedded subProcess.
       <sequenceFlow id="sub_flow_1" sourceRef="sub_start" targetRef="senior_review" />
       <sequenceFlow id="sub_flow_2" sourceRef="senior_review" targetRef="sub_end" />
     </subProcess>
+    <exclusiveGateway id="gw_review" name="Review Approved?" default="flow_review_rejected">
+      <incoming>flow_sub_to_gw_review</incoming>
+      <outgoing>flow_review_approved</outgoing>
+      <outgoing>flow_review_rejected</outgoing>
+    </exclusiveGateway>
     <endEvent id="end_approved" name="Loan Approved">
       <incoming>flow_auto_to_end</incoming>
-      <incoming>flow_sub_to_end</incoming>
+      <incoming>flow_review_approved</incoming>
     </endEvent>
     <endEvent id="end_rejected" name="Application Rejected">
       <incoming>flow_docs_invalid</incoming>
+      <incoming>flow_review_rejected</incoming>
     </endEvent>
     <sequenceFlow id="flow_start_to_validate" sourceRef="start" targetRef="validate_docs" />
     <sequenceFlow id="flow_validate_to_gw_docs" sourceRef="validate_docs" targetRef="gw_docs" />
@@ -498,7 +508,11 @@ businessRuleTask and an embedded subProcess.
     </sequenceFlow>
     <sequenceFlow id="flow_manual" sourceRef="gw_score" targetRef="sub_manual_review" />
     <sequenceFlow id="flow_auto_to_end" sourceRef="auto_approve" targetRef="end_approved" />
-    <sequenceFlow id="flow_sub_to_end" sourceRef="sub_manual_review" targetRef="end_approved" />
+    <sequenceFlow id="flow_sub_to_gw_review" sourceRef="sub_manual_review" targetRef="gw_review" />
+    <sequenceFlow id="flow_review_approved" sourceRef="gw_review" targetRef="end_approved">
+      <conditionExpression xsi:type="tFormalExpression">{{variables.reviewApproved == true}}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="flow_review_rejected" sourceRef="gw_review" targetRef="end_rejected" />
   </process>
   <bpmndi:BPMNDiagram id="BPMNDiagram_loan-application">
     <bpmndi:BPMNPlane id="BPMNPlane_loan-application" bpmnElement="loan-application">
@@ -521,13 +535,16 @@ businessRuleTask and an embedded subProcess.
         <dc:Bounds x="775" y="30" width="100" height="80" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="end_approved_di" bpmnElement="end_approved">
-        <dc:Bounds x="957" y="52" width="36" height="36" />
-      </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="end_rejected_di" bpmnElement="end_rejected">
-        <dc:Bounds x="507" y="192" width="36" height="36" />
+        <dc:Bounds x="1107" y="52" width="36" height="36" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="sub_manual_review_di" bpmnElement="sub_manual_review">
         <dc:Bounds x="775" y="170" width="100" height="80" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="gw_review_di" bpmnElement="gw_review" isMarkerVisible="true">
+        <dc:Bounds x="950" y="185" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="end_rejected_di" bpmnElement="end_rejected">
+        <dc:Bounds x="1107" y="332" width="36" height="36" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNEdge id="flow_start_to_validate_di" bpmnElement="flow_start_to_validate">
         <di:waypoint x="93" y="70" />
@@ -543,8 +560,8 @@ businessRuleTask and an embedded subProcess.
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="flow_docs_invalid_di" bpmnElement="flow_docs_invalid">
         <di:waypoint x="375" y="95" />
-        <di:waypoint x="375" y="210" />
-        <di:waypoint x="507" y="210" />
+        <di:waypoint x="375" y="350" />
+        <di:waypoint x="1107" y="350" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="flow_credit_to_gw_score_di" bpmnElement="flow_credit_to_gw_score">
         <di:waypoint x="575" y="70" />
@@ -561,12 +578,21 @@ businessRuleTask and an embedded subProcess.
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="flow_auto_to_end_di" bpmnElement="flow_auto_to_end">
         <di:waypoint x="875" y="70" />
-        <di:waypoint x="957" y="70" />
+        <di:waypoint x="1107" y="70" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="flow_sub_to_end_di" bpmnElement="flow_sub_to_end">
+      <bpmndi:BPMNEdge id="flow_sub_to_gw_review_di" bpmnElement="flow_sub_to_gw_review">
         <di:waypoint x="875" y="210" />
-        <di:waypoint x="975" y="210" />
-        <di:waypoint x="975" y="88" />
+        <di:waypoint x="950" y="210" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="flow_review_approved_di" bpmnElement="flow_review_approved">
+        <di:waypoint x="1000" y="210" />
+        <di:waypoint x="1125" y="210" />
+        <di:waypoint x="1125" y="88" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="flow_review_rejected_di" bpmnElement="flow_review_rejected">
+        <di:waypoint x="975" y="235" />
+        <di:waypoint x="975" y="350" />
+        <di:waypoint x="1107" y="350" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNShape id="sub_start_di" bpmnElement="sub_start">
         <dc:Bounds x="57" y="52" width="36" height="36" />

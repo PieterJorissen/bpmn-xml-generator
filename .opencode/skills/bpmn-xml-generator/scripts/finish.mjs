@@ -100,6 +100,12 @@ if (procs.some(p => p.laneSets?.length)) {
       const ay = a.y + a.height / 2, by = b.y + b.height / 2;
       const ax = a.x + a.width, bx = b.x, mx = Math.round((ax + bx) / 2);
       const pt = (x, y) => moddle.create('dc:Point', { x: Math.round(x), y: Math.round(y) });
+      if (isBoundary.has(f.sourceRef.id) && by >= a.y + a.height) {
+        // leave a boundary event downwards, as bpmn-auto-layout does, clear of its neighbours
+        const cx = a.x + a.width / 2;
+        e.waypoint = [pt(cx, a.y + a.height), pt(cx, by), pt(bx, by)];
+        continue;
+      }
       e.waypoint = ay === by ? [pt(ax, ay), pt(bx, by)]
                              : [pt(ax, ay), pt(mx, ay), pt(mx, by), pt(bx, by)];
     }
@@ -188,6 +194,37 @@ for (const proc of procs) {
     for (const b of bands) Object.assign(b, { x: Math.round(left), width: Math.round(right - left) });
   }
 }
+// --- boundary pass: several boundary events on one activity would sit on the same spot. Spread
+// them along its lower edge, in their current order, and move the start of their outgoing flows. ---
+for (const proc of procs) {
+  const plane = doc.rootElement.diagrams?.[0]?.plane;
+  if (!plane) continue;
+  const shape = new Map(), edge = new Map();
+  for (const pe of plane.planeElement)
+    (pe.$type === 'bpmndi:BPMNShape' ? shape : edge).set(pe.bpmnElement.id, pe);
+  const onHost = new Map();
+  for (const b of (proc.flowElements || []).filter(e => e.$type === 'bpmn:BoundaryEvent'))
+    if (shape.has(b.id)) onHost.set(b.attachedToRef?.id, [...(onHost.get(b.attachedToRef?.id) || []), b]);
+  for (const [hostId, list] of onHost) {
+    const h = shape.get(hostId)?.bounds;
+    if (!h || list.length < 2) continue;
+    touched = true;
+    const shapes = list.map(b => shape.get(b.id)).sort((p, q) => p.bounds.x - q.bounds.x);
+    const w = shapes[0].bounds.width, step = Math.max(w + 14, h.width / shapes.length);   // room for labels
+    shapes.forEach((s, i) => {
+      const x = Math.round(h.x + h.width / 2 + (i - (shapes.length - 1) / 2) * step - w / 2);
+      const dx = x - s.bounds.x;
+      s.bounds.x = x;
+      for (const f of s.bpmnElement.outgoing || []) {
+        const wp = edge.get(f.id)?.waypoint;
+        if (!wp?.length) continue;
+        if (wp[1] && wp[1].x === wp[0].x) wp[1].x += dx;   // keep a vertical first leg vertical
+        wp[0].x += dx;
+      }
+    });
+  }
+}
+
 if (touched) {
   xml = (await moddle.toXML(doc.rootElement, { format: true })).xml;
   doc = await moddle.fromXML(xml);
@@ -246,15 +283,17 @@ for (const proc of rootElement.rootElements.filter(e => e.$type === 'bpmn:Proces
 
   // Two shapes on top of each other render as one. Nothing else notices: the file stays
   // schema-valid and imports clean, so the lost element is invisible.
-  const box = new Map();
+  const box = new Map(), host = new Map();
   for (const el of proc.flowElements || []) {
-    if (el.$type === 'bpmn:SequenceFlow' || el.$type === 'bpmn:BoundaryEvent') continue;
+    if (el.$type === 'bpmn:SequenceFlow') continue;
     const b = shapeBounds.get(el.id); if (b) box.set(el.id, b);
+    if (el.$type === 'bpmn:BoundaryEvent') host.set(el.id, el.attachedToRef?.id);
   }
   const ids = [...box.keys()];
   for (let i = 0; i < ids.length; i++)
     for (let j = i + 1; j < ids.length; j++) {
       const a = box.get(ids[i]), b = box.get(ids[j]);
+      if (host.get(ids[i]) === ids[j] || host.get(ids[j]) === ids[i]) continue;   // sits on its host by design
       if (a.x < b.x + b.width && b.x < a.x + a.width &&
           a.y < b.y + b.height && b.y < a.y + a.height)
         errors.push(`${ids[i]} and ${ids[j]} overlap at (${a.x},${a.y})/(${b.x},${b.y}) - one hides the other. ` +
@@ -262,7 +301,19 @@ for (const proc of rootElement.rootElements.filter(e => e.$type === 'bpmn:Proces
     }
 
   walk(proc, el => {
+    if (el.flowElements && !el.flowElements.some(c => c.$type === 'bpmn:StartEvent'))
+      errors.push(`${el.id}: has no start event`);
     if (el.$type === 'bpmn:Process') return;
+    if (!NOT_A_FLOW_NODE.has(el.$type) && !el.triggeredByEvent) {
+      const ins = (el.incoming || []).length, outs = (el.outgoing || []).length;
+      if (!ins && !/(?:StartEvent|BoundaryEvent)$/.test(el.$type))
+        errors.push(`${el.id}: no flow leads to it, so it never runs. Connect it, or remove it`);
+      if (!outs && el.$type !== 'bpmn:EndEvent')
+        errors.push(`${el.id}: no flow leaves it, so its path stops without an end event`);
+      if (outs > 1 && !/Gateway$/.test(el.$type))
+        notes.push(`${el.id}: ${outs} outgoing flows and no gateway, so all of them run at once. ` +
+          'A parallelGateway says that explicitly; an exclusiveGateway picks one');
+    }
     if (el.$type === 'bpmn:DataObject') {
       // not a drawable element; only its reference is
       if (shaped.has(el.id)) errors.push(`${el.id}: a dataObject must not have a BPMNShape`);

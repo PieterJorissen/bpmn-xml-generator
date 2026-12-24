@@ -70,7 +70,9 @@ process key, name, happy-path steps, human tasks with assignees, service tasks w
 type, and any gateway conditions. All missing items go into a single `question` call, whose
 `options` are built from the user's own words — never from an invented assignee, condition or
 value; `options: []` makes an entry a free-text question. Not every client registers the tool (the
-app, CLI and desktop do), so the skill falls back to asking in plain text in one reply.
+app, CLI and desktop do), so the skill falls back to asking in plain text in one reply. When the
+user says to go ahead without them, the skill settles every item itself and lists its decisions
+after the file.
 
 ## Editing guidelines
 

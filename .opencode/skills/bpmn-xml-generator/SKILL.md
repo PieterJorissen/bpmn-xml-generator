@@ -31,14 +31,20 @@ Shell commands in this skill are **PowerShell**.
 The finish step works on a file on disk, so step 2 is not optional — XML that only exists in your
 reply cannot be laid out or validated.
 
+**Editing an existing file.** Keep its ids, names and `targetNamespace`. The finish command redraws
+the whole diagram, so a layout someone arranged by hand in a modeler is replaced: say so before you
+save over the file. If the finish command reports problems in parts you did not change, fix them,
+and tell the user they were in the file before your change.
+
 ## 2. Gather information before writing
 
 **Never generate BPMN from an incomplete description.** Ask for every missing item below in one
 `question` call, then write.
 
-Do not infer or invent any of it. An assignee, a gateway condition and a variable name are facts
-about the user's process, not defaults you can pick — a plausible guess is indistinguishable from
-a fact in the output. If it was not stated, it goes in the call.
+Do not infer or invent any of it, unless the user says to go ahead without them (below). An
+assignee, a gateway condition and a variable name are facts about the user's process, not defaults
+you can pick — a plausible guess is indistinguishable from a fact in the output. If it was not
+stated, it goes in the call.
 
 Always required:
 
@@ -65,6 +71,12 @@ default is harder to spot in a list than a blank one.
 
 Not every client registers the tool — the app, CLI and desktop do. Without it, ask every item as
 plain text in one reply and wait.
+
+**When the user is not available.** If the user says to go ahead without them — they cannot answer,
+use defaults, decide yourself — do not ask, and do not skip the list either. Take every item above
+as a question to yourself and settle it: from their description where it says, from what a process
+of this kind needs where it does not. When the file is finished, list every decision you made —
+process key, assignees, conditions and their variables, timers, lanes — so they can correct it.
 
 **Lanes.** The responsible parties are already the lane list, so do not add a round trip. If they
 name two or more distinct parties, offer lanes as one more entry in that same call — *"I can
@@ -104,9 +116,8 @@ element from the `dataObject` above, which is data flowing through this process 
 
 ## 4. File template
 
-`targetNamespace` is mandatory and may be any valid URI; the engine does not read it. Preserve the
-existing value when editing a file. Declare `<message>`, `<signal>`, and `<error>` as siblings of
-`<process>`, never inside it.
+`targetNamespace` is mandatory and may be any valid URI; the engine does not read it. Declare
+`<message>`, `<signal>`, and `<error>` as siblings of `<process>`, never inside it.
 
 Child elements are an ordered sequence in the schema: `incoming` and `outgoing` come first, before
 `ioSpecification` and before any event definition, and a process-level `<property>` precedes the
@@ -298,6 +309,11 @@ Converging on an end event needs no gateway.
 </boundaryEvent>
 ```
 
+An interrupting boundary event ends its activity's branch early. Inside a parallel split, the join
+then waits for a token that never comes, and the instance never finishes. End that path with a
+terminate end event — `<terminateEventDefinition/>` in its `endEvent` — which ends the whole
+instance, as Example 2 does.
+
 ### Message start and catch
 ```xml
 <startEvent id="start_on_message" name="Payment Received">
@@ -403,6 +419,9 @@ It fails the run on:
 - `boundaryEvent` without `attachedToRef`
 - `ioSpecification` missing `<inputSet>` or `<outputSet>`
 - `dataInputAssociation` without `<targetRef>`
+- a process or sub-process with no start event
+- a flow node that no flow leads to, so it never runs
+- a flow node other than an end event that no flow leaves, so its path stops without an end event
 - a flow out of an `exclusiveGateway` with no condition that is not the gateway's `default`
 - a timer value that is not valid ISO 8601, or that contains an expression
 - a condition written in FEEL (`#{}`) or UEL (`${}`) instead of `{{...}}`
@@ -415,13 +434,15 @@ It fails the run on:
 - a data association with no `BPMNEdge`, which leaves the link invisible
 
 Reported as notes, which do not fail the run: a vendor namespace; an activity merging several
-flows without a gateway; a diagram too wide to read when fitted on screen.
+flows without a gateway, or a node splitting into several without one; a diagram too wide to read
+when fitted on screen.
 
 It cannot check whether the process is the *right* process. Still yours to judge:
 
-- the flow matches what the user described, and every path reaches an end event
+- the flow matches what the user described
 - conditions are collectively exhaustive, and the `default` is the branch they meant
-- a `parallelGateway` join has one `<incoming>` per branch of its split
+- a `parallelGateway` join has one `<incoming>` per branch of its split, and every branch can
+  reach it: one that can leave early ends in a terminate end event (§5)
 - timer durations are the intended intervals
 - names read the way the user would expect in a task list
 
